@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>くるくるキューブ手順帳</title>
+<meta name="claude:search" content="ルービックキューブの基本手順を立体の動きで覚えるアプリ。ピースの移動先を矢印で確認し、クイズで復習できます。パステル調の画面です。">
+<style>
+:root{--bg:#eef4ff;--card:#fff;--ink:#35405a;--ac:#7667c9;--soft:#e3defa;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1d2233;--card:#2a3047;--ink:#edf0fa;--ac:#b3a7ff;--soft:#3d3964;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1d2233;--card:#2a3047;--ink:#edf0fa;--ac:#b3a7ff;--soft:#3d3964;color-scheme:dark}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Hiragino Maru Gothic ProN",sans-serif}
+main{max-width:460px;margin:auto;padding:10px 14px}
+h1{font-size:20px;margin:2px 0 8px}
+button{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--soft);border-radius:14px;padding:6px 10px;cursor:pointer}
+button.on{background:var(--soft);border-color:var(--ac)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0}
+canvas{width:100%;aspect-ratio:1/1.15;display:block;background:var(--card);border-radius:22px;touch-action:none}
+#moves span{display:inline-block;min-width:34px;text-align:center;border-radius:8px;font-weight:bold;font-size:18px}
+#moves .now{background:var(--ac);color:var(--card)}
+#choices button{width:100%;text-align:left}
+[hidden]{display:none!important}
+#guide section{background:var(--card);border-radius:16px;padding:8px 14px;margin:8px 0}#guide h2{font-size:17px;margin:2px 0}#guide p{margin:4px 0}
+</style></head><body><main>
+<div class="row"><button id="tabL">おぼえる</button><button id="tabP">あそぶ</button><button id="tabG">やりかた</button></div>
+<div id="guide" hidden></div>
+<div id="stage">
+<div id="pats" class="row"></div>
+<p id="text" style="margin:6px 0;font-size:18px"></p>
+<canvas id="c" aria-label="ルービックキューブ"></canvas>
+<div id="moves" class="row" style="justify-content:center;font-size:26px"></div>
+<div id="pbar"><div class="row"><button id="l4">4手</button><button id="l6">6手</button><button id="l8">8手</button></div>
+<div class="row"><button id="ps">ヒント</button><button id="re">同じ問題をもう一回</button><button id="new">べつの問題</button></div></div>
+<div id="ctrl" class="row" hidden><button id="back">◀ もどる</button><button id="next">すすむ ▶</button><button id="all">通して見る</button><button id="top">手順を最初から</button></div>
+</div></main><script>
+const $=id=>document.getElementById(id);
+const A=[
+["基本の4手","R U R' U'","右手前の下の角を入れる、いちばん大事な動き。実物では白が下を向くまでくり返します。","move",[1,-1,1]],
+["中段の右へ","U R U' R' U' F' U F","上の手前にある辺を、右手前の中段へ入れます。F1回でも辺は入りますが、そろえた下の段がくずれるので、この手順を使います。","move",[1,0,1]],
+["中段の左へ","U' L' U L U F U' F'","上の手前にある辺を、左手前の中段へ入れます。","move",[-1,0,1]],
+["上の十字","F R U R' U' F'","上の面の黄色い辺の向きをそろえます。","edge"],
+["上の角の向き","R U R' U R U2 R'","上の面の黄色い角の向きを変えます（通称 Sune）。","corner"],
+["角の3つ交換","R' F R' B2 R F' R' B2 R2","上の角3つの場所を入れかえます。矢印が行き先です。","perm"],
+["辺の3つ交換","R U' R U R U R U' R' U' R2","上の辺3つの場所を入れかえます。矢印が行き先です。","perm"],
+["白の十字","F2","最初の一歩。お花の花びらの横の色を中心に合わせたら、手前の面を2回回して白を下へ。これを4辺くり返すと白の十字です。","move",[0,-1,1]]];
+const COL={"0,1,0":"#ffdd45","0,-1,0":"#fff","0,0,1":"#43c47a","0,0,-1":"#4c86e8","1,0,0":"#ff9b3d","-1,0,0":"#ee5363"};
+const M={R:[0,1,-1],L:[0,-1,1],U:[1,1,-1],D:[1,-1,1],F:[2,1,-1],B:[2,-1,1]};
+const N=Object.keys(COL).map(k=>k.split(",").map(Number));
+function fresh(){const s=[];for(let x=-1;x<2;x++)for(let y=-1;y<2;y++)for(let z=-1;z<2;z++){if(!x&&!y&&!z)continue;const p=[x,y,z];for(const n of N){const out=n.some((v,i)=>v&&p[i]==v);s.push({p,n,c:out?COL[n]:null,home:p,hn:n})}}return s}
+function rot(v,a,t){const r=v.slice(),i=(a+1)%3,j=(a+2)%3,c=Math.cos(t),s=Math.sin(t);r[i]=v[i]*c-v[j]*s;r[j]=v[i]*s+v[j]*c;return r}
+function parse(m){const[a,l,d]=M[m[0]];return{a,l,t:d*Math.PI/2*(m[1]=="'"?-1:m[1]=="2"?2:1)}}
+function apply(st,m){const{a,l,t}=parse(m);for(const s of st)if(s.p[a]==l){s.p=rot(s.p,a,t).map(Math.round);s.n=rot(s.n,a,t).map(Math.round)}}
+const inv=m=>m[1]=="2"?m:m[1]?m[0]:m+"'";
+let st,cur=0,step=0,anim=null,yaw=-.6,pitch=.5,slow=false,quiz=null,run=0,score=0,total=0;
+const moves=()=>A[cur][1].split(" ");
+function setup(i){run++;cur=i;step=0;anim=null;st=fresh();moves().slice().reverse().forEach(m=>apply(st,inv(m)))}
+const same=(a,b)=>a.join()==b.join();
+function focus(s){const[, ,,type,h]=A[cur];if(!type||!s.c)return false;
+ if(type=="move")return same(s.home,h);
+ const kind=s.home.filter(v=>v).length;
+ if(type=="perm"){const q=fresh();moves().slice().reverse().forEach(m=>apply(q,inv(m)));const o=q.find(o=>same(o.home,s.home)&&same(o.hn,s.hn));return s.home[1]==1&&!same(o.p,s.home)}
+ return s.hn[1]==1&&s.home[1]==1&&kind==(type=="edge"?2:3)}
+let marks=new Set(),quads=[];
+const key=s=>s.home.join()+"|"+s.hn.join();
+const cv=$("c"),g=cv.getContext("2d");
+function draw(){const w=cv.clientWidth,h=cv.clientHeight,d=devicePixelRatio||1;if(cv.width!=Math.round(w*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+ const view=v=>rot(rot(v,1,yaw),0,pitch),pr=v=>{const k=w*.155*11/(11-v[2]);return[w/2+v[0]*k,h/2-v[1]*k]};
+ const Q=[];for(const s of st){let c=s.p.map((v,i)=>v+s.n[i]*.5),n=s.n;const ax=[0,1,2].filter(i=>!s.n[i]);
+  let pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>{const q=c.slice();q[ax[0]]+=a*.5;q[ax[1]]+=b*.5;return q});
+  if(anim&&s.p[anim.a]==anim.l){const f=v=>rot(v,anim.a,anim.now);c=f(c);n=f(n);pts=pts.map(f)}
+  const vc=view(c),vn=view(n);if(vn[0]*-vc[0]+vn[1]*-vc[1]+vn[2]*(11-vc[2])<=0)continue;
+  Q.push({s,z:vc[2],pts:pts.map(view),vc})}
+ Q.sort((a,b)=>a.z-b.z);for(const q of Q)q.scr=q.pts.map(pr);quads=Q;
+ const path=p=>{g.beginPath();p.forEach((v,i)=>g[i?"lineTo":"moveTo"](...pr(v)));g.closePath()};
+ for(const q of Q){path(q.pts);g.fillStyle="#2b2f3d";g.fill();if(!q.s.c)continue;
+  path(q.pts.map(v=>v.map((x,i)=>q.vc[i]+(x-q.vc[i])*.86)));const on=marks.has(key(q.s));
+  g.globalAlpha=marks.size&&!on?.32:1;g.fillStyle=q.s.c;g.fill();g.globalAlpha=1;
+  if(on){g.lineWidth=3;g.strokeStyle="#e0389a";g.stroke()}}
+ if(!anim&&step==0&&(A[cur][3]=="move"||A[cur][3]=="perm")&&!(quiz&&quiz.type=="sym")){const done=new Set();
+  for(const s of st){if(!marks.has(key(s))||done.has(s.home.join()))continue;done.add(s.home.join());
+   const a=pr(view(s.p.map((v,i)=>v+s.n[i]*.55))),b=pr(view(s.home.map((v,i)=>v+s.hn[i]*.55)));
+   const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-45,t=Math.atan2(b[1]-my,b[0]-mx);
+   const line=(col,lw)=>{g.strokeStyle=col;g.lineWidth=lw;g.lineCap="round";g.beginPath();g.moveTo(...a);g.quadraticCurveTo(mx,my,...b);for(const o of[-.5,.5]){g.moveTo(...b);g.lineTo(b[0]-14*Math.cos(t+o),b[1]-14*Math.sin(t+o))}g.stroke()};
+   line("#fff",8);line("#e0389a",4)}}}
+function turn(m,done){const p=parse(m),id=run,T=(600)*(m[1]=="2"?1.5:1),t0=performance.now();anim={...p,now:0};
+ (function f(t){if(id!=run)return;const k=Math.min(1,Math.max(0,(t-t0)/T));anim.now=p.t*k;draw();if(k<1)return requestAnimationFrame(f);anim=null;apply(st,m);draw();done&&done()})(t0)}
+const W={R:["みぎ↑","みぎ↓"],L:["ひだり↓","ひだり↑"],U:["うえ←","うえ→"],D:["した→","した←"],F:["まえ↻","まえ↺"],B:["うしろ↺","うしろ↻"]};
+const say=m=>W[m[0]][m[1]=="'"?1:0]+(m[1]=="2"?"×2":"");
+const G=[
+["しろのじゅうじ","まず、きいろのまんなかのまわりに、しろい辺を4つあつめて「お花」をつくります。花びらのよこの色と、まんなかの色がそろうまで上をまわし、その面を2かいまわして下へ。4つやったら、しろを下にしたまま次へ。",[7]],
+["しろのかど","上にある、しろいかどをさがします。入る場所（3色が同じまんなか）のま上へもってきて、その場所を右手前にします。しろが下にくるまで「基本の4手」。下の段でまちがって入っていたら、1回やって上に出します。",[0]],
+["まんなかの段","上の段で、きいろがない辺をさがします。手前の色がまんなかとそろうまで上をまわします。辺の上の色が右のまんなかと同じなら「右へ」、左と同じなら「左へ」。まちがって入っていたら、別の辺を入れると出てきます。",[1,2]],
+["きいろのじゅうじ","きいろが点だけなら、そのまま1回。「く」の字なら、きいろが奥と左にくるように持ちます。一本線なら、よこ向きに持ちます。十字になるまで。",[3]],
+["きいろの面","上を向いた、きいろのかどをかぞえます。0こ：左の面の手前上がきいろになるように。1こ：そのかどを左手前に。2こ：手前の面の左上がきいろになるように。持ちかたを合わせて1回。そろうまで、かぞえ直します。",[4]],
+["かどの場所","上をまわして、横の面に同じ色のかどが2つならぶ所をさがし、その面を奥にして1回。どこにもなければ、そのまま1回やってから、もう一度さがします。",[5]],
+["辺の場所","1面ぜんぶそろった横の面を奥にして、そろうまでくり返します（多くて2回）。なければ1回やってからさがします。さいごに上をまわして、できあがり！🎉",[6]]];
+let play={n:4,i:0,sol:[]};
+function symbols(){$("moves").innerHTML=moves().map((m,i)=>`<span class="${i==step?"now":""}">${say(m)}</span>`).join(" ")}
+function guide(){run++;anim=null;$("stage").hidden=true;$("guide").hidden=false;$("tabG").className="on";$("tabP").className=$("tabL").className="";
+ const box=$("guide");box.innerHTML="<p>緑を手前、黄色を上に持ちます。まずは1だけで大丈夫です。</p>";
+ G.forEach((s,i)=>{const e=document.createElement("section");e.innerHTML=`<h2>${i+1}. ${s[0]}</h2><p>${s[1]}</p>`;for(const j of s[2]){const b=document.createElement("button");b.textContent="▶ うごきを見る："+A[j][0];b.onclick=()=>{learn(j);scrollTo(0,0)};e.append(b)}box.append(e)})}
+function show(p){$("guide").hidden=true;$("stage").hidden=false;$("pbar").hidden=!p;$("ctrl").hidden=$("pats").hidden=p;$("tabL").className=p?"":"on";$("tabP").className=p?"on":"";$("tabG").className=""}
+function learn(i){show(false);quiz=null;setup(i);marks=new Set(st.filter(focus).map(key));[...$("pats").children].forEach(b=>b.className=b.dataset.i==i?"on":"");$("text").textContent=A[i][2];symbols();draw()}
+function info(msg){const m=play.sol[play.i];marks=new Set();
+ if(m&&play.hint){const{a,l}=parse(m);marks=new Set(st.filter(s=>s.p[a]==l).map(key))}
+ $("text").textContent=msg||(m?`あと${play.sol.length-play.i}手。段を指ですべらせてね`:"できた！🎉");
+ $("moves").innerHTML=m&&play.hint?`<span class="now">&nbsp;${say(m)}&nbsp;</span>`:""}
+function mix(n,same){show(true);quiz={type:"sym"};run++;anim=null;st=fresh();let ms=same?play.scr:[],last=-1;
+ while(ms.length<n){const f="RLUDFB"[Math.random()*6|0],ax=M[f][0];if(ax==last)continue;last=ax;ms=ms.concat(f+(Math.random()<.5?"'":""))}
+ play={n,i:0,scr:ms,sol:ms.slice().reverse().map(inv),hint:false,busy:true};[4,6,8].forEach(k=>$("l"+k).className=k==n?"on":"");marks=new Set();$("moves").innerHTML="";
+ $("text").textContent="くずしています。よく見てね…";let j=0;(function go(){if(j<ms.length)turn(ms[j++],go);else{play.busy=false;info();draw()}})()}
+function attempt(m){const c=play.sol[play.i];if(anim||play.busy||!c)return;marks=new Set();
+ if(m==c)return turn(m,()=>{play.i++;play.hint=false;info();draw()});
+ turn(m,()=>turn(inv(m),()=>{info("おしい！もう一回");draw()}))}
+$("tabP").onclick=()=>mix(play.n);$("tabG").onclick=guide;$("tabL").onclick=()=>learn(cur);
+A.forEach((a,i)=>{const b=document.createElement("button");b.textContent=a[0];b.dataset.i=i;b.onclick=()=>learn(i);$("pats")[i==7?"prepend":"append"](b)});
+[4,6,8].forEach(k=>$("l"+k).onclick=()=>mix(k));$("re").onclick=()=>mix(play.n,true);$("top").onclick=()=>learn(cur);$("new").onclick=()=>mix(play.n);$("ps").onclick=()=>{if(anim||play.busy)return;play.hint=true;info();draw()};
+$("next").onclick=()=>{if(anim||step>=moves().length)return;turn(moves()[step],()=>{step++;symbols();draw()})};
+$("back").onclick=()=>{if(anim||!step)return;turn(inv(moves()[step-1]),()=>{step--;symbols();draw()})};
+function auto(){if(step>=moves().length)return;turn(moves()[step],()=>{step++;symbols();draw();const id=run;setTimeout(()=>id==run&&!anim&&auto(),150)})}
+$("all").onclick=()=>{if(anim)return;if(step>=moves().length)learn(cur);auto()};
+let hit=null,from=null,last=null;
+const lit=s=>{const m=play.sol[play.i];if(!m||!play.hint)return false;const{a,l}=parse(m);return s.p[a]==l};
+function swipe(hit,dx,dy){const s=hit.s;if(lit(s)){const m=play.sol[play.i],{a}=parse(m),v=rot(rot(s.p.map((v,i)=>v+s.n[i]*.5),1,yaw),0,pitch),w=rot(rot(rot(s.p.map((v,i)=>v+s.n[i]*.5),a,.1),1,yaw),0,pitch),vx=w[0]-v[0],vy=v[1]-w[1],len=Math.hypot(vx,vy),d=len>.02?(vx*dx+vy*dy)/len/Math.hypot(dx,dy):0;
+ if(Math.abs(d)>.4)return attempt(Math.sign(d)==M[m[0]][2]?m[0]:m[0]+"'")}
+ const c=s.p.map((v,i)=>v+s.n[i]*.5),view=v=>rot(rot(v,1,yaw),0,pitch),pr=v=>{const k=11/(11-v[2]);return[v[0]*k,-v[1]*k]},a0=pr(view(c));let best=null;
+ for(let a=0;a<3;a++){if(s.n[a])continue;const b=pr(view(rot(c,a,.1))),vx=b[0]-a0[0],vy=b[1]-a0[1],len=Math.hypot(vx,vy)||1,d=(vx*dx+vy*dy)/len;if(!best||Math.abs(d)>Math.abs(best.d))best={a,d}}
+ const l=s.p[best.a];if(!l)return info("まんなかではなく、はしの段を動かしてね。");
+ const f=Object.keys(M).find(f=>M[f][0]==best.a&&M[f][1]==l);attempt(Math.sign(best.d)==M[f][2]?f:f+"'")}
+function pick(x,y){let found=null;for(const q of quads){if(!q.s.c)continue;let inside=false;const P=q.scr;for(let i=0,j=3;i<4;j=i++)if((P[i][1]>y)!=(P[j][1]>y)&&x<(P[j][0]-P[i][0])*(y-P[i][1])/(P[j][1]-P[i][1])+P[i][0])inside=!inside;if(inside)found=q}
+ if(!found){let best=cv.clientWidth*.08;for(const q of quads){if(!q.s.c)continue;const d=Math.hypot(q.scr.reduce((t,p)=>t+p[0],0)/4-x,q.scr.reduce((t,p)=>t+p[1],0)/4-y);if(d<best){best=d;found=q}}}return found}
+cv.onpointerdown=e=>{const b=cv.getBoundingClientRect();from=e;hit=!$("pbar").hidden?pick(e.clientX-b.left,e.clientY-b.top):null;last=e;cv.setPointerCapture(e.pointerId)};cv.onpointerup=()=>{if(hit&&lit(hit.s))attempt(play.sol[play.i]);hit=last=null};cv.onpointercancel=()=>hit=last=null;
+cv.onpointermove=e=>{if(!last)return;if(hit){const dx=e.clientX-from.clientX,dy=e.clientY-from.clientY;if(Math.hypot(dx,dy)>14){swipe(hit,dx,dy);hit=null;last=null}return}yaw+=(e.clientX-last.clientX)*.01;pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-last.clientY)*.01));last=e;draw()};
+addEventListener("resize",draw);mix(4);
+</script></body></html>
